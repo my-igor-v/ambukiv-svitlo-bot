@@ -1,6 +1,13 @@
+
 import requests
-from PIL import Image
+import pytesseract
+import platform
+import re
+
+from PIL import Image, ImageOps
 from io import BytesIO
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 BASE_URL = "https://api-voe-poweron.inneti.net"
 
@@ -9,6 +16,28 @@ HEADERS = {
     "Origin": "https://voe-poweron.inneti.net",
     "Referer": "https://voe-poweron.inneti.net/"
 }
+
+if platform.system() == "Windows":
+    pytesseract.pytesseract.tesseract_cmd = (
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    )
+
+
+def recognize_text(image, area):
+    cropped = image.crop(area)
+    cropped = ImageOps.grayscale(cropped)
+    cropped = ImageOps.autocontrast(cropped)
+
+    cropped = cropped.resize(
+        (cropped.width * 3, cropped.height * 3),
+        Image.Resampling.LANCZOS
+    )
+
+    return pytesseract.image_to_string(
+        cropped,
+        lang="eng",
+        config="--psm 7 -c tessedit_char_whitelist=0123456789.:"
+    ).strip()
 
 
 def get_schedule(day):
@@ -27,6 +56,7 @@ def get_schedule(day):
         return
 
     image_url = BASE_URL + items[0]["value"]
+
     response = requests.get(image_url, timeout=30)
     response.raise_for_status()
 
@@ -35,6 +65,53 @@ def get_schedule(day):
     image = image.resize((1088, 1399))
 
     print("Зображення:", image_url)
+
+    date_text = recognize_text(
+        image, (97, 98, 230, 130)
+    )
+
+    update_text = recognize_text(
+        image, (228, 130, 395, 156)
+    )
+
+    print("Розпізнана дата:", date_text)
+    print("Розпізнане оновлення:", update_text)
+
+    date_match = re.search(
+        r"\d{2}\.\d{2}\.\d{4}", date_text
+    )
+
+    update_match = re.search(
+        r"(\d{2}:\d{2})\s*(\d{2}\.\d{2}\.\d{4})",
+        update_text
+    )
+
+    if not date_match or not update_match:
+        print("Не вдалося розпізнати дату або час")
+        return
+
+    schedule_date = date_match.group()
+
+    expected_date = datetime.now(
+        ZoneInfo("Europe/Kyiv")
+    ).date()
+
+    if day == "tomorrow":
+        expected_date += timedelta(days=1)
+
+    expected_date = expected_date.strftime("%d.%m.%Y")
+
+    if schedule_date != expected_date:
+        print("Графік неактуальний!")
+        print("Очікувана дата:", expected_date)
+        return
+
+    print("Дата графіка:", schedule_date)
+    print(
+        "Оновлено:",
+        update_match.group(1),
+        update_match.group(2)
+    )
 
     slots = []
 
@@ -45,8 +122,10 @@ def get_schedule(day):
 
             if 35 < r < 100 and 70 < g < 140 and 100 < b < 180:
                 slots.append(1)
+
             elif 150 < r < 220 and 160 < g < 230 and 170 < b < 240:
                 slots.append(0)
+
             else:
                 print("Невідомий колір:", x, y, (r, g, b))
                 return
