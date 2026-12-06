@@ -1,0 +1,52 @@
+name: Test Lapka API
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Test electricity API
+        env:
+          LAPKA_API_KEY: ${{ secrets.LAPKA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.error
+
+          url = "https://api.lapka.help/v1/regions/lutsk/queues/3.1"
+
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "X-API-Key": os.environ["LAPKA_API_KEY"],
+                  "Accept": "application/json"
+              }
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  print("HTTP:", response.status)
+                  print("Content-Type:", response.headers.get("Content-Type"))
+
+                  data = json.loads(response.read())
+
+                  print(json.dumps(
+                      data,
+                      ensure_ascii=False,
+                      indent=2
+                  ))
+
+          except urllib.error.HTTPError as error:
+              print("HTTP Error:", error.code)
+              raise SystemExit(1)
+
+          PY
