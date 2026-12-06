@@ -5,6 +5,7 @@ import platform
 import re
 import os
 import json
+import time
 
 from PIL import Image, ImageOps
 from io import BytesIO
@@ -16,6 +17,9 @@ BASE_URL = "https://api-voe-poweron.inneti.net"
 CHANNEL = "@svitlo_ambukiv"
 STATE_FILE = Path("state.json")
 KYIV = ZoneInfo("Europe/Kyiv")
+
+MAX_ATTEMPTS = 3
+RETRY_DELAY = 10
 
 HEADERS = {
     "Accept": "application/ld+json",
@@ -79,27 +83,76 @@ def recognize_text(image, area):
     ).strip()
 
 
-def get_schedule(day, expected_date):
+def download_schedule(day):
     response = requests.get(
         BASE_URL + "/api/options",
         params={"option_key": f"pw_gpv_image_{day}"},
         headers=HEADERS,
-        timeout=30
+        timeout=15
     )
 
+    print("API HTTP:", response.status_code)
+    print("API Content-Type:", response.headers.get("Content-Type"))
+    print("API розмір:", len(response.content), "байт")
+
     response.raise_for_status()
-    items = response.json().get("hydra:member", [])
+
+    data = response.json()
+
+    items = data.get("hydra:member", [])
 
     if not items or not items[0].get("value"):
-        print("Графік відсутній")
-        return None
+        print("Відповідь API:", repr(response.text[:300]))
+        raise ValueError("API не повернув графік")
 
     image_url = BASE_URL + items[0]["value"]
 
-    response = requests.get(image_url, timeout=30)
+    print("Зображення:", image_url)
+
+    response = requests.get(
+        image_url,
+        timeout=15
+    )
+
+    print("Зображення HTTP:", response.status_code)
+    print("Зображення Content-Type:", response.headers.get("Content-Type"))
+    print("Зображення розмір:", len(response.content), "байт")
+
     response.raise_for_status()
 
-    image = Image.open(BytesIO(response.content))
+    try:
+        image = Image.open(BytesIO(response.content))
+        image.load()
+
+    except Exception:
+        print("Початок відповіді:", repr(response.content[:150]))
+        raise ValueError("Отриманий файл не є коректним зображенням")
+
+    return image
+
+
+def get_schedule(day, expected_date):
+    image = None
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        print(f"Спроба {attempt}/{MAX_ATTEMPTS}")
+
+        try:
+            image = download_schedule(day)
+            break
+
+        except Exception as error:
+            print("Помилка завантаження:", str(error))
+
+            if attempt < MAX_ATTEMPTS:
+                print(f"Повтор через {RETRY_DELAY} секунд")
+                time.sleep(RETRY_DELAY)
+
+    if image is None:
+        print("Не вдалося отримати графік")
+        return None
+
+    print("Розмір зображення:", image.size)
 
     if abs(image.width / image.height - 1088 / 1399) > 0.01:
         print("Невідомий формат зображення")
@@ -115,6 +168,9 @@ def get_schedule(day, expected_date):
     update_text = recognize_text(
         image, (228, 130, 395, 156)
     )
+
+    print("Розпізнана дата:", date_text)
+    print("Розпізнане оновлення:", update_text)
 
     date_match = re.fullmatch(
         r"\d{2}\.\d{2}\.\d{4}", date_text
@@ -140,6 +196,7 @@ def get_schedule(day, expected_date):
 
     if schedule_date != expected_date:
         print("Графік неактуальний:", schedule_date)
+        print("Очікувана дата:", expected_date)
         return None
 
     slots = []
@@ -208,9 +265,7 @@ def create_message(schedule, changed):
                 start_time = format_time(start * 30)
                 end_time = format_time(i * 30)
 
-                status = (
-                    "🔴" if slots[start] else "🟢"
-                )
+                status = "🔴" if slots[start] else "🟢"
 
                 text = (
                     "без світла" if slots[start]
@@ -269,7 +324,9 @@ def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     state = load_state()
     today = datetime.now(KYIV).date()
+
     errors = False
+    received = 0
 
     for day, offset in [("today", 0), ("tomorrow", 1)]:
 
@@ -282,6 +339,8 @@ def main():
 
             if schedule is None:
                 continue
+
+            received += 1
 
             key = schedule["date"].isoformat()
             slots = schedule["slots"]
@@ -312,7 +371,9 @@ def main():
             print("Помилка:", type(error).__name__)
             errors = True
 
-    if errors:
+    print(f"\nОтримано актуальних графіків: {received}/2")
+
+    if received == 0 or errors:
         raise SystemExit(1)
 
 
