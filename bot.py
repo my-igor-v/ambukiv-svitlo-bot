@@ -1,31 +1,17 @@
 
 import requests
-import pytesseract
-import platform
-import re
 import os
 import json
 import time
 
-from PIL import Image, ImageOps
-from io import BytesIO
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-BASE_URL = "https://api-voe-poweron.inneti.net"
+API_URL = "https://api.lapka.help/v1/regions/lutsk/queues/3.1"
 CHANNEL = "@svitlo_ambukiv"
 STATE_FILE = Path("state.json")
 KYIV = ZoneInfo("Europe/Kyiv")
-
-MAX_ATTEMPTS = 3
-RETRY_DELAY = 10
-
-HEADERS = {
-    "Accept": "application/ld+json",
-    "Origin": "https://voe-poweron.inneti.net",
-    "Referer": "https://voe-poweron.inneti.net/"
-}
 
 MONTHS = [
     "січня", "лютого", "березня",
@@ -38,11 +24,6 @@ WEEKDAYS = [
     "понеділок", "вівторок", "середа",
     "четвер", "п’ятниця", "субота", "неділя"
 ]
-
-if platform.system() == "Windows":
-    pytesseract.pytesseract.tesseract_cmd = (
-        r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-    )
 
 
 def load_state():
@@ -65,172 +46,82 @@ def save_state(state):
     temp.replace(STATE_FILE)
 
 
-def recognize_text(image, area):
-    cropped = image.crop(area)
-    cropped = ImageOps.grayscale(cropped)
-    cropped = ImageOps.autocontrast(cropped)
+def get_data(api_key):
+    headers = {
+        "X-API-Key": api_key,
+        "Accept": "application/json"
+    }
 
-    cropped = cropped.resize(
-        (cropped.width * 3, cropped.height * 3),
-        Image.Resampling.LANCZOS
-    )
-
-    return pytesseract.image_to_string(
-        cropped,
-        lang="eng",
-        config="--psm 7 -c tessedit_char_whitelist=0123456789.:",
-        timeout=30
-    ).strip()
-
-
-def download_schedule(day):
-    response = requests.get(
-        BASE_URL + "/api/options",
-        params={"option_key": f"pw_gpv_image_{day}"},
-        headers=HEADERS,
-        timeout=15
-    )
-
-    print("API HTTP:", response.status_code)
-    print("API Content-Type:", response.headers.get("Content-Type"))
-    print("API розмір:", len(response.content), "байт")
-
-    response.raise_for_status()
-
-    data = response.json()
-
-    items = data.get("hydra:member", [])
-
-    if not items or not items[0].get("value"):
-        print("Відповідь API:", repr(response.text[:300]))
-        raise ValueError("API не повернув графік")
-
-    image_url = BASE_URL + items[0]["value"]
-
-    print("Зображення:", image_url)
-
-    response = requests.get(
-        image_url,
-        timeout=15
-    )
-
-    print("Зображення HTTP:", response.status_code)
-    print("Зображення Content-Type:", response.headers.get("Content-Type"))
-    print("Зображення розмір:", len(response.content), "байт")
-
-    response.raise_for_status()
-
-    try:
-        image = Image.open(BytesIO(response.content))
-        image.load()
-
-    except Exception:
-        print("Початок відповіді:", repr(response.content[:150]))
-        raise ValueError("Отриманий файл не є коректним зображенням")
-
-    return image
-
-
-def get_schedule(day, expected_date):
-    image = None
-
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        print(f"Спроба {attempt}/{MAX_ATTEMPTS}")
+    for attempt in range(1, 4):
+        print(f"Спроба отримання API: {attempt}/3")
 
         try:
-            image = download_schedule(day)
-            break
+            response = requests.get(
+                API_URL,
+                headers=headers,
+                timeout=20
+            )
 
-        except Exception as error:
-            print("Помилка завантаження:", str(error))
+            print("API HTTP:", response.status_code)
 
-            if attempt < MAX_ATTEMPTS:
-                print(f"Повтор через {RETRY_DELAY} секунд")
-                time.sleep(RETRY_DELAY)
+            if response.status_code in (401, 403):
+                raise RuntimeError("Помилка авторизації API")
 
-    if image is None:
-        print("Не вдалося отримати графік")
+            response.raise_for_status()
+
+            data = response.json()
+
+            if not isinstance(data, dict):
+                raise ValueError("Некоректна відповідь API")
+
+            if not all(
+                key in data
+                for key in ("region", "operator", "queue")
+            ):
+                raise ValueError("Неповна відповідь API")
+
+            return data
+
+        except RuntimeError:
+            raise
+
+        except (requests.RequestException, ValueError) as error:
+            print("Помилка API:", type(error).__name__)
+
+            if attempt < 3:
+                time.sleep(10)
+
+    raise RuntimeError("Не вдалося отримати графіки")
+
+
+def convert_slots(raw_slots):
+    if not isinstance(raw_slots, list):
         return None
 
-    print("Розмір зображення:", image.size)
-
-    if abs(image.width / image.height - 1088 / 1399) > 0.01:
-        print("Невідомий формат зображення")
+    if len(raw_slots) not in (24, 48):
         return None
 
-    image = image.convert("RGB")
-    image = image.resize((1088, 1399))
-
-    date_text = recognize_text(
-        image, (97, 98, 230, 130)
-    )
-
-    update_text = recognize_text(
-        image, (228, 130, 395, 156)
-    )
-
-    print("Розпізнана дата:", date_text)
-    print("Розпізнане оновлення:", update_text)
-
-    date_match = re.fullmatch(
-        r"\d{2}\.\d{2}\.\d{4}", date_text
-    )
-
-    update_match = re.fullmatch(
-        r"(\d{2}:\d{2})\s*(\d{2}\.\d{2}\.\d{4})",
-        update_text
-    )
-
-    if not date_match or not update_match:
-        print("Не вдалося розпізнати дату або час")
-        return None
-
-    schedule_date = datetime.strptime(
-        date_match.group(), "%d.%m.%Y"
-    ).date()
-
-    updated = datetime.strptime(
-        update_match.group(1) + " " + update_match.group(2),
-        "%H:%M %d.%m.%Y"
-    )
-
-    if schedule_date != expected_date:
-        print("Графік неактуальний:", schedule_date)
-        print("Очікувана дата:", expected_date)
+    if any(slot not in ("on", "off") for slot in raw_slots):
         return None
 
     slots = []
 
-    for y in [428, 982]:
-        for i in range(24):
-            x = round(129 + i * 40.4)
-            r, g, b = image.getpixel((x, y))
+    for slot in raw_slots:
+        value = 1 if slot == "off" else 0
 
-            if 35 < r < 100 and 70 < g < 140 and 100 < b < 180:
-                slots.append(1)
+        if len(raw_slots) == 24:
+            slots.extend([value, value])
+        else:
+            slots.append(value)
 
-            elif 150 < r < 220 and 160 < g < 230 and 170 < b < 240:
-                slots.append(0)
-
-            else:
-                print("Невідомий колір:", x, y, (r, g, b))
-                return None
-
-    return {
-        "date": schedule_date,
-        "updated": updated.strftime("%H:%M, %d.%m.%Y"),
-        "slots": slots
-    }
+    return slots
 
 
 def format_time(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def create_message(schedule, changed):
-    date = schedule["date"]
-    slots = schedule["slots"]
-
+def create_message(date, slots, updated, changed):
     title = (
         "⚡ Амбуків | Оновлений графік відключень"
         if changed else
@@ -285,9 +176,9 @@ def create_message(schedule, changed):
 
     lines.extend([
         "",
-        f"🕒 Графік станом на {schedule['updated']}",
+        f"🕒 Оновлення даних сервісу: {updated}",
         "",
-        "Джерело: Волиньобленерго",
+        "Джерело: Волиньобленерго через Лапка Світла",
         "",
         "Графік може змінюватися."
     ])
@@ -320,60 +211,131 @@ def send_telegram(message, token):
         ) from None
 
 
+def publish(message, token):
+    print(message)
+
+    if not token:
+        print("Тестовий режим. Повідомлення не надіслано.")
+        return False
+
+    send_telegram(message, token)
+    print("Повідомлення надіслано")
+
+    return True
+
+
+def check_emergency(operator, state, token):
+    emergency = operator.get("hasEmergency")
+
+    if not isinstance(emergency, bool):
+        print("Аварійний статус невідомий")
+        return
+
+    previous = state.get("_emergency")
+
+    print("Аварійний режим:", emergency)
+
+    if previous == emergency:
+        return
+
+    if previous is None and not emergency:
+        if token:
+            state["_emergency"] = False
+            save_state(state)
+
+        return
+
+    if emergency:
+        message = (
+            "⚠️ Амбуків | Аварійний режим\n\n"
+            "Волиньобленерго повідомляє про аварійний режим.\n\n"
+            "Можливі відключення поза графіком.\n"
+            "Застосування ГАВ до Амбукова не підтверджено.\n\n"
+            "Джерело: Лапка Світла"
+        )
+
+    else:
+        message = (
+            "ℹ️ Амбуків | Аварійний режим\n\n"
+            "За даними сервісу, аварійний режим "
+            "Волиньобленерго більше не активний.\n\n"
+            "Джерело: Лапка Світла"
+        )
+
+    if publish(message, token):
+        state["_emergency"] = emergency
+        save_state(state)
+
+
 def main():
+    api_key = os.environ.get("LAPKA_API_KEY")
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
+
+    if not api_key:
+        raise RuntimeError("Не задано LAPKA_API_KEY")
+
     state = load_state()
+    data = get_data(api_key)
+
+    region = data["region"]
+    operator = data["operator"]
+    queue = data["queue"]
+
     today = datetime.now(KYIV).date()
 
-    errors = False
+    if region.get("todayDateIso") != today.isoformat():
+        raise RuntimeError("API повернув неактуальну дату")
+
+    if region.get("slug") != "lutsk":
+        raise RuntimeError("Неправильний регіон")
+
+    if queue.get("id") != "3.1":
+        raise RuntimeError("Неправильна черга")
+
+    updated = (
+        operator.get("updatedAt")
+        or region.get("updatedAt")
+        or "невідомо"
+    )
+
+    check_emergency(operator, state, token)
+
     received = 0
 
     for day, offset in [("today", 0), ("tomorrow", 1)]:
-
         print(f"\nПеревірка: {day}")
 
-        try:
-            schedule = get_schedule(
-                day, today + timedelta(days=offset)
-            )
+        date = today + timedelta(days=offset)
+        key = date.isoformat()
 
-            if schedule is None:
-                continue
+        slots = convert_slots(
+            queue.get(f"{day}Slots")
+        )
 
-            received += 1
+        if slots is None:
+            print("Графік відсутній або неповний")
+            continue
 
-            key = schedule["date"].isoformat()
-            slots = schedule["slots"]
+        received += 1
 
-            if state.get(key) == slots:
-                print("Графік не змінився")
-                continue
+        if state.get(key) == slots:
+            print("Графік не змінився")
+            continue
 
-            message = create_message(
-                schedule,
-                changed=key in state
-            )
+        message = create_message(
+            date,
+            slots,
+            updated,
+            changed=key in state
+        )
 
-            print(message)
-
-            if not token:
-                print("Тестовий режим. Повідомлення не надіслано.")
-                continue
-
-            send_telegram(message, token)
-
+        if publish(message, token):
             state[key] = slots
             save_state(state)
 
-            print("Повідомлення надіслано")
+    print(f"\nОтримано графіків: {received}/2")
 
-        except Exception as error:
-            print("Помилка:", type(error).__name__)
-            errors = True
-
-    print(f"\nОтримано актуальних графіків: {received}/2")
-
-    if received == 0 or errors:
+    if received == 0:
         raise SystemExit(1)
 
 

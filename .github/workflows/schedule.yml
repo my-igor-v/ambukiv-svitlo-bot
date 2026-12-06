@@ -1,4 +1,3 @@
-
 name: Electricity Schedule Bot
 
 on:
@@ -23,12 +22,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
-
-      - name: Install Tesseract
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr
+          python-version: '3.13'
 
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -36,6 +30,7 @@ jobs:
       - name: Check electricity schedules
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          LAPKA_API_KEY: ${{ secrets.LAPKA_API_KEY }}
         run: python bot.py
 
       - name: Save publication history
