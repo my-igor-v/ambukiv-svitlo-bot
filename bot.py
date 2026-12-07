@@ -169,9 +169,7 @@ def create_message(date, slots, updated, changed):
 
     lines = [
         title,
-        "",
         f"📅 {date_label}",
-        "",
         "Черга: 3.1",
         ""
     ]
@@ -209,9 +207,7 @@ def create_message(date, slots, updated, changed):
         ])
 
     lines.extend([
-        "",
-        f"🕒 Оновлення даних сервісу: {updated}",
-        ""
+        f"🕒 Оновлення даних сервісу: {updated}"
     ])
 
     return "\n".join(lines)
