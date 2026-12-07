@@ -157,9 +157,9 @@ def format_time(minutes):
 
 def create_message(date, slots, updated, changed):
     title = (
-        "⚡ Амбуків | Оновлений графік відключень"
+        "Амбуків | Оновлений графік відключень"
         if changed else
-        "⚡ Амбуків | Графік відключень"
+        "Амбуків | Графік відключень"
     )
 
     date_label = (
@@ -211,10 +211,7 @@ def create_message(date, slots, updated, changed):
     lines.extend([
         "",
         f"🕒 Оновлення даних сервісу: {updated}",
-        "",
-        "Джерело: Волиньобленерго через Лапка Світла",
-        "",
-        "Графік може змінюватися."
+        ""
     ])
 
     return "\n".join(lines)
