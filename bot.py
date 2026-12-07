@@ -360,7 +360,7 @@ def main():
         received += 1
 
 
-        if state.get(key) == slots:
+        if False:
             print("Графік не змінився")
             continue
 
