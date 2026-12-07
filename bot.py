@@ -280,6 +280,9 @@ def main():
     region = data["region"]
     operator = data["operator"]
     queue = data["queue"]
+    
+    print("Дані черги:")
+    print(json.dumps(queue, ensure_ascii=False, indent=2))
 
     today = datetime.now(KYIV).date()
 
