@@ -94,7 +94,41 @@ def get_data(api_key):
     raise RuntimeError("Не вдалося отримати графіки")
 
 
+
 def convert_slots(raw_slots):
+    if not isinstance(raw_slots, list):
+        return None
+
+    if len(raw_slots) == 24:
+        mapping = {
+            "on": [0, 0],
+            "off": [1, 1],
+            "first-half-off": [1, 0],
+            "second-half-off": [0, 1]
+        }
+
+        slots = []
+
+        for slot in raw_slots:
+            if slot not in mapping:
+                print("Невідомий статус:", slot)
+                return None
+
+            slots.extend(mapping[slot])
+
+        return slots
+
+    if len(raw_slots) == 48:
+        if any(slot not in ("on", "off") for slot in raw_slots):
+            return None
+
+        return [
+            1 if slot == "off" else 0
+            for slot in raw_slots
+        ]
+
+    return None
+
     if not isinstance(raw_slots, list):
         return None
 
@@ -280,7 +314,7 @@ def main():
     region = data["region"]
     operator = data["operator"]
     queue = data["queue"]
-    
+
     print("Дані черги:")
     print(json.dumps(queue, ensure_ascii=False, indent=2))
 
@@ -319,7 +353,15 @@ def main():
             print("Графік відсутній або неповний")
             continue
 
+        
+        expected_minutes = queue.get(f"{day}OffMinutes")
+
+        if expected_minutes != sum(slots) * 30:
+            print("Помилка: тривалість відключень не збігається")
+            continue
+
         received += 1
+
 
         if state.get(key) == slots:
             print("Графік не змінився")
