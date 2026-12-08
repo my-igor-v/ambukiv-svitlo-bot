@@ -205,7 +205,7 @@ def create_message(date, slots, updated, changed, now=None):
 
     lines.extend([
         "",
-        f"⏳ Загалом за добу: {sum(slots) / 2:g} год",
+        f"⏳ Без світла за добу: {sum(slots) / 2:g} год",
         f"🕒 Останнє оновлення: {updated}"
     ])
 
