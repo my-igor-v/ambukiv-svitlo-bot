@@ -2,7 +2,6 @@
 import requests
 import os
 import json
-import time
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -52,47 +51,46 @@ def get_data(api_key):
         "Accept": "application/json"
     }
 
-    for attempt in range(1, 4):
-        print(f"Спроба отримання API: {attempt}/3")
+    print("Отримання даних API: 1/1")
 
-        try:
-            response = requests.get(
-                API_URL,
-                headers=headers,
-                timeout=20
+    try:
+        response = requests.get(
+            API_URL,
+            headers=headers,
+            timeout=20,
+            allow_redirects=False
+        )
+
+        print("API HTTP:", response.status_code)
+
+        if response.status_code in (401, 403):
+            raise RuntimeError("Помилка авторизації API")
+
+        if response.status_code == 429:
+            raise RuntimeError("Перевищено ліміт запитів API")
+
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"Помилка API: HTTP {response.status_code}"
             )
 
-            print("API HTTP:", response.status_code)
+        data = response.json()
 
-            if response.status_code in (401, 403):
-                raise RuntimeError("Помилка авторизації API")
+        if not isinstance(data, dict):
+            raise ValueError("Некоректна відповідь API")
 
-            response.raise_for_status()
+        if not all(
+            key in data
+            for key in ("region", "operator", "queue")
+        ):
+            raise ValueError("Неповна відповідь API")
 
-            data = response.json()
+        return data
 
-            if not isinstance(data, dict):
-                raise ValueError("Некоректна відповідь API")
-
-            if not all(
-                key in data
-                for key in ("region", "operator", "queue")
-            ):
-                raise ValueError("Неповна відповідь API")
-
-            return data
-
-        except RuntimeError:
-            raise
-
-        except (requests.RequestException, ValueError) as error:
-            print("Помилка API:", type(error).__name__)
-
-            if attempt < 3:
-                time.sleep(10)
-
-    raise RuntimeError("Не вдалося отримати графіки")
-
+    except (requests.RequestException, ValueError) as error:
+        raise RuntimeError(
+            f"Помилка отримання API: {type(error).__name__}"
+        ) from None
 
 
 def convert_slots(raw_slots):
@@ -128,27 +126,6 @@ def convert_slots(raw_slots):
         ]
 
     return None
-
-    if not isinstance(raw_slots, list):
-        return None
-
-    if len(raw_slots) not in (24, 48):
-        return None
-
-    if any(slot not in ("on", "off") for slot in raw_slots):
-        return None
-
-    slots = []
-
-    for slot in raw_slots:
-        value = 1 if slot == "off" else 0
-
-        if len(raw_slots) == 24:
-            slots.extend([value, value])
-        else:
-            slots.append(value)
-
-    return slots
 
 
 def format_time(minutes):
@@ -205,6 +182,7 @@ def create_message(date, slots, updated, changed):
     ])
 
     return "\n".join(lines)
+
 
 def send_telegram(message, token):
     try:
@@ -339,7 +317,6 @@ def main():
             print("Графік відсутній або неповний")
             continue
 
-        
         expected_minutes = queue.get(f"{day}OffMinutes")
 
         if expected_minutes != sum(slots) * 30:
@@ -347,7 +324,6 @@ def main():
             continue
 
         received += 1
-
 
         if state.get(key) == slots:
             print("Графік не змінився")
