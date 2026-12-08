@@ -185,19 +185,13 @@ def create_message(date, slots, updated, changed):
         for i in range(1, len(slots) + 1):
             if i == len(slots) or slots[i] != slots[start]:
 
-                start_time = format_time(start * 30)
-                end_time = format_time(i * 30)
+                if slots[start]:
+                    start_time = format_time(start * 30)
+                    end_time = format_time(i * 30)
 
-                status = "🔴" if slots[start] else "🟢"
-
-                text = (
-                    "без світла" if slots[start]
-                    else "зі світлом"
-                )
-
-                lines.append(
-                    f"{status} {start_time}–{end_time} — {text}"
-                )
+                    lines.append(
+                        f"🔴 {start_time}–{end_time}"
+                    )
 
                 start = i
 
@@ -207,11 +201,10 @@ def create_message(date, slots, updated, changed):
         ])
 
     lines.extend([
-        f"🕒 Оновлення даних сервісу: {updated}"
+        f"🕒 Оновлення даних: {updated}"
     ])
 
     return "\n".join(lines)
-
 
 def send_telegram(message, token):
     try:
@@ -277,7 +270,7 @@ def check_emergency(operator, state, token):
             "⚠️ Аварійний режим\n\n"
             "Волиньобленерго повідомляє про аварійний режим.\n\n"
             "Можливі відключення поза графіком.\n"
-            "Застосування ГАВ до Амбукова не підтверджено.\n\n"
+            "Застосування ГАВ до Лудинської ОС не підтверджено.\n\n"
             "Джерело: Лапка Світла"
         )
 
