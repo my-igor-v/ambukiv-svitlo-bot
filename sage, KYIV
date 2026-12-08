@@ -1,0 +1,24 @@
+[1mdiff --git a/bot.py b/bot.py[m
+[1mindex a6a3c5f..cc2f3b6 100644[m
+[1m--- a/bot.py[m
+[1m+++ b/bot.py[m
+[36m@@ -203,11 +203,14 @@[m [mdef create_message(date, slots, updated, changed, now=None):[m
+             "🟢 Погодинні відключення не заплановані."[m
+         )[m
+ [m
+[31m-    lines.extend([[m
+[31m-        "",[m
+[31m-        f"⏳ Без світла за добу: {sum(slots) / 2:g} год",[m
+[31m-        f"🕒 Останнє оновлення: {updated}"[m
+[31m-    ])[m
+[32m+[m[32m    lines.append("")[m
+[32m+[m
+[32m+[m[32m    if any(slots):[m
+[32m+[m[32m        lines.append([m
+[32m+[m[32m            f"⏳ Загалом за добу: {sum(slots) / 2:g} год"[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    lines.append(f"🕒 Останнє оновлення: {updated}")[m
+ [m
+     return "\n".join(lines)[m
+ [m
