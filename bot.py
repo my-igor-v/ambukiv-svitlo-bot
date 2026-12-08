@@ -132,7 +132,17 @@ def format_time(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def create_message(date, slots, updated, changed):
+def get_current_slot(date, now):
+    if date == now.date():
+        return (now.hour * 60 + now.minute) // 30
+
+    return 0
+
+
+def create_message(date, slots, updated, changed, now=None):
+    if now is None:
+        now = datetime.now(KYIV)
+
     title = (
         "Оновлений графік відключень"
         if changed else
@@ -151,33 +161,51 @@ def create_message(date, slots, updated, changed):
         ""
     ]
 
-    if not any(slots):
+    is_today = date == now.date()
+    current_minutes = now.hour * 60 + now.minute
+    intervals = []
+
+    start = 0
+
+    for i in range(1, len(slots) + 1):
+        if i == len(slots) or slots[i] != slots[start]:
+
+            if slots[start]:
+                start_minutes = start * 30
+                end_minutes = i * 30
+
+                if not is_today or end_minutes > current_minutes:
+                    start_time = format_time(start_minutes)
+                    end_time = format_time(end_minutes)
+
+                    interval = f"🔴 {start_time}–{end_time}"
+
+                    if (
+                        is_today
+                        and start_minutes <= current_minutes < end_minutes
+                    ):
+                        interval += " (триває за графіком)"
+
+                    intervals.append(interval)
+
+            start = i
+
+    if intervals:
+        lines.extend(intervals)
+
+    elif is_today and any(slots):
+        lines.append(
+            "🟢 До кінця доби відключення не заплановані."
+        )
+
+    else:
         lines.append(
             "🟢 Погодинні відключення не заплановані."
         )
 
-    else:
-        start = 0
-
-        for i in range(1, len(slots) + 1):
-            if i == len(slots) or slots[i] != slots[start]:
-
-                if slots[start]:
-                    start_time = format_time(start * 30)
-                    end_time = format_time(i * 30)
-
-                    lines.append(
-                        f"🔴 {start_time}–{end_time}"
-                    )
-
-                start = i
-
-        lines.extend([
-            "",
-            f"⏳ Загалом без світла: {sum(slots) / 2:g} год"
-        ])
-
     lines.extend([
+        "",
+        f"⏳ Загалом за добу: {sum(slots) / 2:g} год",
         f"🕒 Останнє оновлення: {updated}"
     ])
 
@@ -282,7 +310,8 @@ def main():
     print("Дані черги:")
     print(json.dumps(queue, ensure_ascii=False, indent=2))
 
-    today = datetime.now(KYIV).date()
+    now = datetime.now(KYIV)
+    today = now.date()
 
     if region.get("todayDateIso") != today.isoformat():
         raise RuntimeError("API повернув неактуальну дату")
@@ -325,15 +354,37 @@ def main():
 
         received += 1
 
-        if state.get(key) == slots:
+        previous_slots = state.get(key)
+
+        if previous_slots == slots:
             print("Графік не змінився")
             continue
+
+        if (
+            date == today
+            and isinstance(previous_slots, list)
+            and len(previous_slots) == 48
+        ):
+            current_slot = get_current_slot(date, now)
+
+            if previous_slots[current_slot:] == slots[current_slot:]:
+                print(
+                    "Змінилися лише минулі відключення. "
+                    "Публікація не потрібна."
+                )
+
+                if token:
+                    state[key] = slots
+                    save_state(state)
+
+                continue
 
         message = create_message(
             date,
             slots,
             updated,
-            changed=key in state
+            changed=key in state,
+            now=now
         )
 
         if publish(message, token):
