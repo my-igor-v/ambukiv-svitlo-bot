@@ -1,0 +1,88 @@
+
+name: Test Volyn Outages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      - name: Test Volynoblenergo
+        run: |
+          python - <<'PY'
+          import requests
+          import time
+          from bs4 import BeautifulSoup
+
+          url = (
+              "https://energy.volyn.ua/spozhyvacham/"
+              "perervy-u-elektropostachanni/"
+              "chomu-nemaie-elektropostachannia/"
+          )
+
+          villages = [
+              "амбуків",
+              "лудин",
+              "рокитниця",
+              "чорників"
+          ]
+
+          for village in villages:
+              print("\n" + "=" * 50)
+              print("Населений пункт:", village)
+
+              try:
+                  response = requests.post(
+                      url,
+                      data={
+                          "formCity": village,
+                          "formStreet": ""
+                      },
+                      headers={"User-Agent": "Mozilla/5.0"},
+                      timeout=20
+                  )
+
+                  print("HTTP:", response.status_code)
+                  print("Розмір відповіді:", len(response.content))
+
+                  response.raise_for_status()
+
+                  soup = BeautifulSoup(
+                      response.text,
+                      "html.parser"
+                  )
+
+                  form = soup.find("form", method="post")
+
+                  if not form:
+                      print("Форму пошуку не знайдено")
+                      continue
+
+                  content = form.parent.get_text(
+                      separator="\n",
+                      strip=True
+                  )
+
+                  print(content)
+
+              except requests.RequestException as error:
+                  print("Помилка:", error)
+
+              time.sleep(3)
+          PY
+
+          
