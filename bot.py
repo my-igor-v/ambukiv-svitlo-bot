@@ -178,7 +178,7 @@ def create_message(date, slots, updated, changed):
         ])
 
     lines.extend([
-        f"🕒 Оновлення даних: {updated}"
+        f"🕒 Останнє оновлення: {updated}"
     ])
 
     return "\n".join(lines)
