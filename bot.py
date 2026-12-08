@@ -203,11 +203,14 @@ def create_message(date, slots, updated, changed, now=None):
             "🟢 Погодинні відключення не заплановані."
         )
 
-    lines.extend([
-        "",
-        f"⏳ Без світла за добу: {sum(slots) / 2:g} год",
-        f"🕒 Останнє оновлення: {updated}"
-    ])
+    lines.append("")
+
+    if any(slots):
+        lines.append(
+            f"⏳ Загалом за добу: {sum(slots) / 2:g} год"
+        )
+
+    lines.append(f"🕒 Останнє оновлення: {updated}")
 
     return "\n".join(lines)
 
