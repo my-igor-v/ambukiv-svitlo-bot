@@ -52,6 +52,7 @@ def get_data(api_key):
     }
 
     print("Отримання даних API: 1/1")
+    print("Час початку запиту:", datetime.now(KYIV).isoformat())
 
     try:
         response = requests.get(
@@ -62,6 +63,23 @@ def get_data(api_key):
         )
 
         print("API HTTP:", response.status_code)
+        print("\n=== Діагностика API ===")
+        print("Час отримання:", datetime.now(KYIV).isoformat())
+        print("Тривалість HTTP-запиту:", response.elapsed.total_seconds(), "сек")
+
+        for header in (
+            "Date",
+            "Age",
+            "Cache-Control",
+            "ETag",
+            "Last-Modified",
+            "CF-Cache-Status",
+            "X-Cache",
+            "Via"
+        ):
+            print(f"{header}: {response.headers.get(header, 'відсутній')}")
+
+        print("=======================\n")
 
         if response.status_code in (401, 403):
             raise RuntimeError("Помилка авторизації API")
@@ -309,6 +327,12 @@ def main():
     region = data["region"]
     operator = data["operator"]
     queue = data["queue"]
+    print("\n=== Часові позначки джерела ===")
+    print("operator.updatedAt:", operator.get("updatedAt"))
+    print("region.updatedAt:", region.get("updatedAt"))
+    print("region.todayDateIso:", region.get("todayDateIso"))
+    print("Графік на завтра доступний:", queue.get("tomorrowSlots") is not None)
+    print("==============================\n")
 
     print("Дані черги:")
     print(json.dumps(queue, ensure_ascii=False, indent=2))
