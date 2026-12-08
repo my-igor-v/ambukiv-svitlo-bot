@@ -349,7 +349,7 @@ def main():
         received += 1
 
 
-        if False:
+        if state.get(key) == slots:
             print("Графік не змінився")
             continue
 
