@@ -1,4 +1,3 @@
-
 name: Electricity Schedule Bot
 
 on:
@@ -34,6 +33,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           LAPKA_API_KEY: ${{ secrets.LAPKA_API_KEY }}
+          VIBER_CHANNEL_TOKEN: ${{ secrets.VIBER_CHANNEL_TOKEN }}
+          VIBER_SENDER_ID: ${{ secrets.VIBER_SENDER_ID }}
         run: python bot.py
 
       - name: Save publication history

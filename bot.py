@@ -258,20 +258,34 @@ def send_telegram(message, token):
         ) from None
 
 
-def publish(message, token):
-    print(message)
+def send_viber(message, token, sender_id):
+    try:
+        response = requests.post(
+            "https://chatapi.viber.com/pa/post",
+            headers={"X-Viber-Auth-Token": token},
+            json={"auth_token": token, "from": sender_id,
+                  "type": "text", "text": message},
+            timeout=30
+        )
+        if not response.ok:
+            raise RuntimeError(f"Помилка Viber: HTTP {response.status_code}")
+        if response.json().get("status") != 0:
+            raise RuntimeError("Viber не підтвердив публікацію")
+    except (requests.RequestException, ValueError):
+        raise RuntimeError("Помилка запиту Viber") from None
 
-    if not token:
+
+def publish(message, sender):
+    print(message)
+    if sender is None:
         print("Тестовий режим. Повідомлення не надіслано.")
         return False
-
-    send_telegram(message, token)
+    sender(message)
     print("Повідомлення надіслано")
-
     return True
 
 
-def check_emergency(operator, state, token):
+def check_emergency(operator, state, sender, persist):
     emergency = operator.get("hasEmergency")
 
     if not isinstance(emergency, bool):
@@ -286,9 +300,9 @@ def check_emergency(operator, state, token):
         return
 
     if previous is None and not emergency:
-        if token:
+        if sender:
             state["_emergency"] = False
-            save_state(state)
+            persist()
 
         return
 
@@ -309,9 +323,9 @@ def check_emergency(operator, state, token):
             "Джерело: Лапка Світла"
         )
 
-    if publish(message, token):
+    if publish(message, sender):
         state["_emergency"] = emergency
-        save_state(state)
+        persist()
 
 
 def main():
@@ -355,7 +369,31 @@ def main():
         or "невідомо"
     )
 
-    check_emergency(operator, state, token)
+    viber_token = os.environ.get("VIBER_CHANNEL_TOKEN")
+    viber_id = os.environ.get("VIBER_SENDER_ID")
+    channels = []
+    errors = []
+    if token:
+        channels.append(("Telegram", state, lambda message: send_telegram(message, token)))
+    if viber_token and viber_id:
+        channels.append(("Viber", state.setdefault("_viber", {}),
+                         lambda message: send_viber(message, viber_token, viber_id)))
+    elif viber_token or viber_id or os.environ.get("GITHUB_ACTIONS") == "true":
+        errors.append("Viber: неповні налаштування")
+    if not token and os.environ.get("GITHUB_ACTIONS") == "true":
+        errors.append("Telegram: відсутній токен")
+    if not channels:
+        channels.append(("Тест", state, None))
+
+    def persist():
+        save_state(state)
+
+    for name, history, sender in channels:
+        print(f"\nАварійний режим: {name}")
+        try:
+            check_emergency(operator, history, sender, persist)
+        except RuntimeError as error:
+            errors.append(f"{name}: {error}")
 
     received = 0
 
@@ -381,46 +419,55 @@ def main():
 
         received += 1
 
-        previous_slots = state.get(key)
+        for name, history, sender in channels:
+            print(f"Канал: {name}")
+            try:
+                previous_slots = history.get(key)
 
-        if previous_slots == slots:
-            print("Графік не змінився")
-            continue
+                if previous_slots == slots:
+                    print("Графік не змінився")
+                    continue
 
-        if (
-            date == today
-            and isinstance(previous_slots, list)
-            and len(previous_slots) == 48
-        ):
-            current_slot = get_current_slot(date, now)
+                if (
+                    date == today
+                    and isinstance(previous_slots, list)
+                    and len(previous_slots) == 48
+                ):
+                    current_slot = get_current_slot(date, now)
 
-            if previous_slots[current_slot:] == slots[current_slot:]:
-                print(
-                    "Змінилися лише минулі відключення. "
-                    "Публікація не потрібна."
+                    if previous_slots[current_slot:] == slots[current_slot:]:
+                        print(
+                            "Змінилися лише минулі відключення. "
+                            "Публікація не потрібна."
+                        )
+
+                        if sender:
+                            history[key] = slots
+                            persist()
+
+                        continue
+
+                message = create_message(
+                    date,
+                    slots,
+                    updated,
+                    changed=key in history,
+                    now=now
                 )
 
-                if token:
-                    state[key] = slots
-                    save_state(state)
+                if publish(message, sender):
+                    history[key] = slots
+                    persist()
 
-                continue
-
-        message = create_message(
-            date,
-            slots,
-            updated,
-            changed=key in state,
-            now=now
-        )
-
-        if publish(message, token):
-            state[key] = slots
-            save_state(state)
+            except RuntimeError as error:
+                errors.append(f"{name}: {error}")
 
     print(f"\nОтримано графіків: {received}/2")
 
-    if received == 0:
+    for error in errors:
+        print("ПОМИЛКА:", error)
+
+    if received == 0 or errors:
         raise SystemExit(1)
 
 
