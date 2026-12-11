@@ -328,6 +328,47 @@ def check_emergency(operator, state, sender, persist):
         persist()
 
 
+def compare_sources(queue, now):
+    """Diagnostics only: never changes publication history or sends messages."""
+    print("\n=== Порівняння джерел (тестовий режим) ===")
+    try:
+        from official_source import get_official_schedules
+        official = get_official_schedules(now)
+    except Exception as error:
+        print(f"Офіційне джерело недоступне: {type(error).__name__}: {error}")
+        return
+
+    for day, offset in (("today", 0), ("tomorrow", 1)):
+        key = (now.date() + timedelta(days=offset)).isoformat()
+        item = official.get(key)
+        lapka = convert_slots(queue.get(f"{day}Slots"))
+        if lapka is not None and queue.get(f"{day}OffMinutes") != sum(lapka) * 30:
+            lapka = None
+        print(f"\nДата: {key}")
+        print("Волиньобленерго:", item["off_minutes"] if item else "немає даних")
+        print("Лапка Світла:", sum(lapka) * 30 if lapka is not None else "немає даних")
+        if item:
+            print("Офіційне оновлення:", item["updated"])
+        if item and lapka is not None:
+            differences = [i for i in range(48) if item["slots"][i] != lapka[i]]
+            if differences:
+                print(f"РОЗБІЖНІСТЬ: {len(differences)} комірок")
+                for i in differences:
+                    print(f"  {format_time(i*30)}–{format_time((i+1)*30)} | офіційне: {item['slots'][i]} | Лапка: {lapka[i]}")
+                print("Кандидат: офіційний графік; конфлікт потребує перевірки")
+            else:
+                print("ЗБІГ: усі 48 комірок")
+                print("Кандидат: офіційний графік")
+        elif item:
+            print("Кандидат: офіційний графік (Лапка недоступна для цієї дати)")
+        elif lapka is not None:
+            print("Кандидат: Лапка Світла (офіційного графіка немає)")
+        else:
+            print("Кандидат відсутній")
+    print("Публікації: як і раніше, лише Лапка Світла")
+    print("=== Кінець порівняння ===\n")
+
+
 def main():
     api_key = os.environ.get("LAPKA_API_KEY")
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -461,6 +502,8 @@ def main():
 
             except RuntimeError as error:
                 errors.append(f"{name}: {error}")
+
+    compare_sources(queue, now)
 
     print(f"\nОтримано графіків: {received}/2")
 
