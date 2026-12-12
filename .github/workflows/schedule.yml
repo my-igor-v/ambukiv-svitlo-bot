@@ -35,7 +35,7 @@ jobs:
           LAPKA_API_KEY: ${{ secrets.LAPKA_API_KEY }}
           VIBER_CHANNEL_TOKEN: ${{ secrets.VIBER_CHANNEL_TOKEN }}
           VIBER_SENDER_ID: ${{ secrets.VIBER_SENDER_ID }}
-        run: python bot.py
+        run: python bot.py --dry-run
 
       - name: Save publication history
         if: always()
