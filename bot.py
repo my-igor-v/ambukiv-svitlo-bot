@@ -328,92 +328,68 @@ def check_emergency(operator, state, sender, persist):
         persist()
 
 
-def compare_sources(queue, now):
-    """Diagnostics only: never changes publication history or sends messages."""
-    print("\n=== Порівняння джерел (тестовий режим) ===")
-    try:
-        from official_source import get_official_schedules
-        official = get_official_schedules(now)
-    except Exception as error:
-        print(f"Офіційне джерело недоступне: {type(error).__name__}: {error}")
-        return
-
-    for day, offset in (("today", 0), ("tomorrow", 1)):
-        key = (now.date() + timedelta(days=offset)).isoformat()
-        item = official.get(key)
-        lapka = convert_slots(queue.get(f"{day}Slots"))
-        if lapka is not None and queue.get(f"{day}OffMinutes") != sum(lapka) * 30:
-            lapka = None
-        print(f"\nДата: {key}")
-        print("Волиньобленерго:", item["off_minutes"] if item else "немає даних")
-        print("Лапка Світла:", sum(lapka) * 30 if lapka is not None else "немає даних")
-        if item:
-            print("Офіційне оновлення:", item["updated"])
-        if item and lapka is not None:
-            differences = [i for i in range(48) if item["slots"][i] != lapka[i]]
-            if differences:
-                print(f"РОЗБІЖНІСТЬ: {len(differences)} комірок")
-                for i in differences:
-                    print(f"  {format_time(i*30)}–{format_time((i+1)*30)} | офіційне: {item['slots'][i]} | Лапка: {lapka[i]}")
-                print("Кандидат: офіційний графік; конфлікт потребує перевірки")
-            else:
-                print("ЗБІГ: усі 48 комірок")
-                print("Кандидат: офіційний графік")
-        elif item:
-            print("Кандидат: офіційний графік (Лапка недоступна для цієї дати)")
-        elif lapka is not None:
-            print("Кандидат: Лапка Світла (офіційного графіка немає)")
-        else:
-            print("Кандидат відсутній")
-    print("Публікації: як і раніше, лише Лапка Світла")
-    print("=== Кінець порівняння ===\n")
+def select_schedule(official, cached, lapka, updated, healthy):
+    # Never replace a known official schedule with conflicting Lapka data.
+    if official is not None:
+        if cached is not None:
+            old = datetime.fromisoformat(cached["updated"])
+            new = datetime.fromisoformat(official["updated"])
+            if new < old or (new == old and official["slots"] != cached["slots"]):
+                return cached, "Збережений офіційний: відхилено стару або суперечливу версію"
+        return official, "Офіційний" if healthy else "Офіційний архів; стан монітора не підтверджено"
+    if cached is not None:
+        return cached, "Збережений офіційний; Лапка не перезаписує"
+    if lapka is not None:
+        return {"slots": lapka, "updated": updated, "source": "lapka"}, "Резерв: Лапка, офіційного графіка ще немає"
+    return None, "Немає графіка"
 
 
 def main():
     api_key = os.environ.get("LAPKA_API_KEY")
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
 
-    if not api_key:
-        raise RuntimeError("Не задано LAPKA_API_KEY")
-
+    dry_run = "--dry-run" in __import__("sys").argv
     state = load_state()
-    data = get_data(api_key)
-
-    region = data["region"]
-    operator = data["operator"]
-    queue = data["queue"]
-    print("\n=== Часові позначки джерела ===")
-    print("operator.updatedAt:", operator.get("updatedAt"))
-    print("region.updatedAt:", region.get("updatedAt"))
-    print("region.todayDateIso:", region.get("todayDateIso"))
-    print("Графік на завтра доступний:", queue.get("tomorrowSlots") is not None)
-    print("==============================\n")
-
-    print("Дані черги:")
-    print(json.dumps(queue, ensure_ascii=False, indent=2))
-
+    errors = []
+    queue, operator = {}, {}
+    try:
+        data = get_data(api_key) if api_key else None
+        if not data:
+            raise RuntimeError("Не задано LAPKA_API_KEY")
+        region, operator, queue = (data[k] for k in ("region", "operator", "queue"))
+        if not all(isinstance(x, dict) for x in (region, operator, queue)):
+            raise ValueError("Некоректна структура Лапки")
+        if region.get("todayDateIso") != datetime.now(KYIV).date().isoformat() or region.get("slug") != "lutsk" or queue.get("id") != "3.1":
+            raise ValueError("Некоректна дата, регіон або черга")
+        updated = operator.get("updatedAt") or region.get("updatedAt") or "невідомо"
+    except (RuntimeError, ValueError, TypeError) as error:
+        print("Лапка недоступна:", error)
+        errors.append("Лапка недоступна")
+        queue, operator, updated = {}, {}, "невідомо"
     now = datetime.now(KYIV)
     today = now.date()
-
-    if region.get("todayDateIso") != today.isoformat():
-        raise RuntimeError("API повернув неактуальну дату")
-
-    if region.get("slug") != "lutsk":
-        raise RuntimeError("Неправильний регіон")
-
-    if queue.get("id") != "3.1":
-        raise RuntimeError("Неправильна черга")
-
-    updated = (
-        operator.get("updatedAt")
-        or region.get("updatedAt")
-        or "невідомо"
-    )
+    try:
+        from official_source import get_official_schedules
+        official = get_official_schedules(now)
+    except (requests.RequestException, ValueError, RuntimeError) as error:
+        print("Офіційне джерело недоступне:", error)
+        official = {}
+        errors.append("Офіційне джерело недоступне")
+    # Age of a schedule is not a heartbeat. Check monitor runs separately.
+    try:
+        r = requests.get("https://api.github.com/repos/my-igor-v/volyn-energy-monitor/actions/workflows/monitor.yml/runs", params={"status":"success", "branch":"main", "per_page":1}, timeout=10)
+        r.raise_for_status()
+        last = datetime.fromisoformat(r.json()["workflow_runs"][0]["updated_at"].replace("Z", "+00:00"))
+        healthy = 0 <= (datetime.now(KYIV)-last).total_seconds() <= 900
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+        healthy = False
+    print("Монітор: останній успішний запуск не старше 15 хв:", healthy)
+    if not healthy:
+        errors.append("Не підтверджено працездатність монітора")
 
     viber_token = os.environ.get("VIBER_CHANNEL_TOKEN")
     viber_id = os.environ.get("VIBER_SENDER_ID")
     channels = []
-    errors = []
     if token:
         channels.append(("Telegram", state, lambda message: send_telegram(message, token)))
     if viber_token and viber_id:
@@ -426,8 +402,12 @@ def main():
     if not channels:
         channels.append(("Тест", state, None))
 
+    if dry_run:
+        channels = [(name, history, None) for name, history, sender in channels]
+
     def persist():
-        save_state(state)
+        if not dry_run:
+            save_state(state)
 
     for name, history, sender in channels:
         print(f"\nАварійний режим: {name}")
@@ -444,19 +424,21 @@ def main():
         date = today + timedelta(days=offset)
         key = date.isoformat()
 
-        slots = convert_slots(
-            queue.get(f"{day}Slots")
-        )
-
-        if slots is None:
-            print("Графік відсутній або неповний")
+        lapka = convert_slots(queue.get(f"{day}Slots"))
+        if lapka is not None and queue.get(f"{day}OffMinutes") != sum(lapka)*30:
+            lapka = None
+        cache = state.setdefault("_official", {})
+        chosen, reason = select_schedule(official.get(key), cache.get(key), lapka, updated, healthy)
+        print("Вибір:", reason)
+        if chosen is None:
             continue
-
-        expected_minutes = queue.get(f"{day}OffMinutes")
-
-        if expected_minutes != sum(slots) * 30:
-            print("Помилка: тривалість відключень не збігається")
-            continue
+        if chosen["source"] == "official" and cache.get(key) != chosen:
+            cache[key] = chosen
+            persist()
+        slots = chosen["slots"]
+        display_updated = chosen["updated"]
+        if chosen["source"] == "official":
+            display_updated = datetime.fromisoformat(display_updated).strftime("%H:%M %d.%m.%Y")
 
         received += 1
 
@@ -491,7 +473,7 @@ def main():
                 message = create_message(
                     date,
                     slots,
-                    updated,
+                    display_updated,
                     changed=key in history,
                     now=now
                 )
@@ -503,7 +485,6 @@ def main():
             except RuntimeError as error:
                 errors.append(f"{name}: {error}")
 
-    compare_sources(queue, now)
 
     print(f"\nОтримано графіків: {received}/2")
 
