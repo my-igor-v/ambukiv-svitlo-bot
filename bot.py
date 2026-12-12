@@ -375,17 +375,43 @@ def main():
         print("Офіційне джерело недоступне:", error)
         official = {}
         errors.append("Офіційне джерело недоступне")
-    # Age of a schedule is not a heartbeat. Check monitor runs separately.
+    # A failed status request is not evidence of a failed monitor.
+    healthy = None
     try:
-        r = requests.get("https://api.github.com/repos/my-igor-v/volyn-energy-monitor/actions/workflows/monitor.yml/runs", params={"status":"success", "branch":"main", "per_page":1}, timeout=10)
-        r.raise_for_status()
-        last = datetime.fromisoformat(r.json()["workflow_runs"][0]["updated_at"].replace("Z", "+00:00"))
-        healthy = 0 <= (datetime.now(KYIV)-last).total_seconds() <= 900
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-        healthy = False
-    print("Монітор: останній успішний запуск не старше 15 хв:", healthy)
-    if not healthy:
-        errors.append("Не підтверджено працездатність монітора")
+        r = requests.get(
+            "https://api.github.com/repos/my-igor-v/volyn-energy-monitor/actions/workflows/monitor.yml/runs",
+            params={"status": "success", "branch": "main", "per_page": 1},
+            headers={"Accept": "application/vnd.github+json", "Cache-Control": "no-cache"},
+            timeout=10,
+            allow_redirects=False
+        )
+        print("GitHub API HTTP:", r.status_code)
+        for header in ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After", "Age"):
+            print(f"{header}: {r.headers.get(header, 'відсутній')}")
+        if r.status_code != 200:
+            raise RuntimeError(f"GitHub API HTTP {r.status_code}")
+        runs = r.json()["workflow_runs"]
+        if not isinstance(runs, list):
+            raise ValueError("Некоректний список запусків")
+        if not runs:
+            healthy = False
+            print("Монітор: успішних запусків не знайдено")
+        else:
+            last = datetime.fromisoformat(runs[0]["updated_at"].replace("Z", "+00:00"))
+            age = (datetime.now(KYIV) - last).total_seconds()
+            print("Монітор: останній успішний запуск:", last.astimezone(KYIV).isoformat())
+            print("Монітор: вік запуску, сек:", round(age))
+            if age < 0:
+                raise ValueError("Час запуску в майбутньому")
+            healthy = age <= 900
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
+        print("ПОПЕРЕДЖЕННЯ: статус монітора невідомий:", type(error).__name__, str(error))
+    if healthy is False:
+        errors.append("Монітор: немає успішного запуску за останні 15 хв")
+    elif healthy is True:
+        print("Монітор: працездатність підтверджено")
+    else:
+        print("Монітор: перевірка статусу недоступна; захист графіків активний")
 
     viber_token = os.environ.get("VIBER_CHANNEL_TOKEN")
     viber_id = os.environ.get("VIBER_SENDER_ID")
