@@ -438,7 +438,7 @@ def main():
         slots = chosen["slots"]
         display_updated = chosen["updated"]
         if chosen["source"] == "official":
-            display_updated = datetime.fromisoformat(display_updated).strftime("%H:%M %d.%m.%Y")
+            display_updated = datetime.fromisoformat(display_updated).strftime("%H:%M")
 
         received += 1
 
